@@ -1,0 +1,12 @@
+machine        : arm64 arm
+memory roof    :   117.3 GB/s   (streaming add, 3 x 256 MB arrays)
+compute roof   :  2130.1 GFLOP/s (best float32 matmul)
+ridge point    :    18.2 FLOP/byte
+vector add     : OI 0.083  ->    9.78 GFLOP/s
+dot product    : OI 0.250  ->   20.86 GFLOP/s
+matmul n=64   : OI    10.7  ->   314.5 GFLOP/s
+matmul n=256  : OI    42.7  ->  1513.7 GFLOP/s
+matmul n=1024 : OI   170.7  ->  2102.4 GFLOP/s
+matmul n=2048 : OI   341.3  ->  2130.1 GFLOP/s
+matmul n=4096 : OI   682.7  ->  2068.5 GFLOP/s
+wrote /Users/tashu/paper-notes/01-roofline/figures/my-machine.png
