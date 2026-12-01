@@ -2,7 +2,8 @@
 
 Plain-language notes on the research papers behind modern chips, GPUs and AI systems. Each paper gets:
 
-- a **TL;DR** and the core idea in my own words,
+- a heading in the form **Research Paper — (paper name)**,
+- a detailed **summary**: why the paper was written, the core idea, how it was tested, and why it still matters,
 - **worked examples** with real numbers,
 - a **small runnable experiment** so the idea isn't just theory,
 - **limitations**, a **self-test**, a **glossary**, and a short **Hindi summary**.
@@ -13,7 +14,7 @@ I'm a B.Tech ECE student heading toward VLSI and GPU software. I write these to 
 
 | # | Paper | Area | Status |
 |---|---|---|---|
-| 01 | [Roofline: An Insightful Visual Performance Model](01-roofline/) (Williams, Waterman & Patterson, CACM 2009) | Architecture | ✅ Done |
+| 01 | [Research Paper — Roofline: An Insightful Visual Performance Model](01-roofline/) (Williams, Waterman & Patterson, CACM 2009) | Architecture | ✅ Done |
 | 02 | NVIDIA Tesla: A Unified Graphics and Computing Architecture (IEEE Micro 2008) | GPU | ⏳ Next |
 | 03 | In-Datacenter Performance Analysis of a TPU (ISCA 2017) | Accelerators | Planned |
 | 04 | Eyeriss: Energy-Efficient Reconfigurable Accelerator for DNNs (ISSCC 2016) | Accelerators | Planned |

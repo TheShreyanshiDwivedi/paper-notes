@@ -1,14 +1,19 @@
-# 01 · Roofline: An Insightful Visual Performance Model for Multicore Architectures
+# Research Paper — Roofline: An Insightful Visual Performance Model for Multicore Architectures
 
-> Samuel Williams, Andrew Waterman, David Patterson. *Communications of the ACM*, 52(4), April 2009.
-> DOI: [10.1145/1498765.1498785](https://doi.org/10.1145/1498765.1498785)
+> **Paper:** *Roofline: An Insightful Visual Performance Model for Multicore Architectures*
+> **Authors:** Samuel Williams, Andrew Waterman, David Patterson (University of California, Berkeley)
+> **Published in:** *Communications of the ACM*, Vol. 52, No. 4, April 2009
+> **DOI:** [10.1145/1498765.1498785](https://doi.org/10.1145/1498765.1498785)
+> **Series:** Paper 01 of [paper-notes](../README.md)
 
 **Read time:** about 1 hour for the paper, 2 hours with these notes and the code.
 **Why read it first:** every GPU, CUDA, accelerator or VLSI performance discussion uses this picture. Most of the later papers in this series (FlashAttention, TPU, Eyeriss, FP8) only make sense once you can place a kernel on a roofline.
 
 ---
 
-## TL;DR
+## Summary
+
+### The one-line idea
 
 A program can't run faster than the slower of two limits:
 
@@ -22,6 +27,82 @@ attainable FLOP/s = min( peak FLOP/s ,  peak memory bandwidth × operational int
 Plotted on log-log axes, this looks like a **roof**: a slanted line (memory-bound region) that meets a flat line (compute-bound region). Put your kernel on the x-axis by its operational intensity, look up, and you know its speed limit and which resource you're up against.
 
 ![A100 roofline](figures/a100-roofline.png)
+
+### Why the paper was written
+
+Around 2005 the computer industry hit the "power wall": clock speeds stopped rising because faster clocks made chips too hot. Instead of one faster core, vendors started putting **many cores** on a chip, and they did it in very different ways. Intel and AMD used a few large out-of-order x86 cores with big caches. Sun's Niagara used many simple cores, each running many threads to hide memory latency. IBM's Cell used small "SPE" cores with software-managed local stores instead of caches.
+
+This left programmers, compiler writers and chip architects with a hard problem. The same piece of code could be fast on one machine and slow on another, and there was no simple way to know **why**, or what to try next. Cycle-accurate simulators give precise answers but are slow and hide the reasoning. Statistical performance models need a lot of data and don't explain anything. The authors wanted something in between: a model **simple enough to draw on a whiteboard** but **accurate enough to guide real optimisation**.
+
+### The model in plain words
+
+The authors noticed that, for most scientific and engineering programs of the time, **off-chip memory bandwidth** was the resource most likely to run out. So the model tracks just two numbers for the machine and one for the program:
+
+- **Machine:** peak floating-point performance (GFLOP/s) and peak sustainable **DRAM bandwidth** (GB/s, measured with a STREAM-style benchmark, not taken from the datasheet).
+- **Program (kernel):** its **operational intensity**, the number of floating-point operations it performs for each byte of DRAM traffic.
+
+The attainable performance is the minimum of "compute peak" and "bandwidth × intensity". That's the whole model. Its strength is that it's **visual**: every machine becomes one roofline graph, and every kernel becomes one vertical line on it.
+
+### Operational intensity is the key concept
+
+The paper deliberately says **operational** intensity, not *arithmetic* intensity. The bytes counted are those that actually travel between the caches and main memory, **after** the caches have done their job. That makes the number depend on both the algorithm and how well it uses the memory hierarchy:
+
+- Some kernels have fixed, low intensity (vector add, sparse matrix-vector multiply). No trick will make them compute-bound on most machines.
+- Some kernels can be pushed to high intensity by reorganising loops (dense matrix multiply with cache or shared-memory tiling).
+- Some kernels' intensity grows with problem size (FFT grows roughly with the log of the size).
+
+Because the bytes are counted after the caches, **cache blocking, array padding and avoiding unnecessary write traffic all move a kernel to the right** on the graph, even though the code does the same arithmetic.
+
+### The ridge point: a measure of how hard a machine is to use
+
+The point where the slanted roof meets the flat roof is the **ridge point**. It's the minimum operational intensity a kernel needs to reach the machine's peak compute speed.
+
+- If the ridge point is **far to the left**, even low-intensity kernels can get close to peak: the machine is **easy to program well**.
+- If the ridge point is **far to the right**, only a few kernels with very high data reuse can ever reach peak, and most code will be memory-bound: the machine is **hard to program well**, however impressive its peak FLOP/s looks.
+
+The paper uses the ridge point to compare the four multicore designs and argues that architects should care about it as much as peak performance. This lesson is even more important today: GPU tensor cores have pushed ridge points to hundreds of FLOPs per byte.
+
+### Ceilings: turning a graph into an optimisation guide
+
+The roof is only reached by perfectly optimised code. The paper adds **ceilings**, lower lines under the roof, each showing the limit you're stuck at if you skip one optimisation:
+
+- **Compute ceilings** (horizontal): not using all cores (thread-level parallelism), not keeping the pipeline full (instruction-level parallelism), not using SIMD units, not balancing multiplies and adds / not using fused multiply-add.
+- **Bandwidth ceilings** (diagonal): no software prefetching, poor memory affinity on NUMA systems, non-unit-stride access patterns.
+- **Intensity improvements** (moving right): reducing conflict and capacity cache misses so less data goes to DRAM.
+
+To use it: find where your kernel sits, see which ceiling is directly above it, and do that optimisation first. Ceilings for optimisations that don't apply to your position can be ignored, which saves effort. The authors suggest ordering ceilings so the easiest or most likely optimisations sit lowest.
+
+### How they tested it
+
+The authors drew rooflines for four very different 2008-era multicore systems: **Intel Xeon (Clovertown)**, **AMD Opteron X4 (Barcelona)**, **Sun UltraSPARC T2+ (Niagara 2)** and the **IBM Cell blade (QS20)**. They then took four important scientific kernels, each heavily auto-tuned for every machine: **sparse matrix-vector multiply (SpMV)**, the **LBMHD** lattice-Boltzmann magnetohydrodynamics code, a **3-D stencil**, and a **3-D FFT**. These cover a range of operational intensities, from well below 0.25 FLOP/byte for SpMV up to between 1 and 2 for FFT.
+
+Plotting the measured performance of these tuned kernels on each machine's roofline showed that:
+
+- tuned performance landed **close to the roof or to a ceiling**, so the model's bound was realistic and the gap was explained by specific missing optimisations;
+- the **same kernel** was memory-bound on one machine and closer to compute-bound on another, and the roofline made the reason obvious at a glance;
+- machines with **high bandwidth relative to compute** (ridge point to the left) gave the best results on low-intensity kernels such as SpMV.
+
+### Fallacies the paper answers
+
+The paper ends by addressing common objections, such as that the model ignores caches (it doesn't: caches are captured through operational intensity), that it only applies to floating-point code (any "work" unit and any "traffic" level can be used), and that it's only for multicore CPUs. These answers explain why the model has outlived the machines it was first tested on.
+
+### Why it still matters in 2026
+
+The roofline is now built into everyday tools: **NVIDIA Nsight Compute** and **Intel Advisor** draw rooflines automatically, and the idea has been extended to **hierarchical rooflines** (L1, L2, HBM) and **instruction rooflines** for GPUs. AI hardware made it more relevant, not less:
+
+- **Tensor cores** raise the compute roof enormously, but memory bandwidth grows much more slowly, so the ridge point keeps moving right and more of a model becomes memory-bound.
+- **FlashAttention** is a roofline optimisation: it fuses attention so the big intermediate matrix never goes to memory, raising operational intensity.
+- **Quantisation** (FP8, INT4) helps LLM inference mainly by cutting bytes per weight, which moves the kernel right.
+- **Batching** in LLM serving turns matrix-vector products into matrix-matrix products, raising intensity.
+- For **chip designers**, the ridge point answers a design question: how much on-chip memory and bandwidth must an accelerator have so its compute units aren't left idle?
+
+### Key takeaways
+
+1. Performance is bounded by **compute** or by **memory traffic**: always know which one applies.
+2. **Operational intensity** (FLOPs per DRAM byte) decides which bound you hit, and good code can raise it.
+3. The **ridge point** tells you how hard a machine is to use; lower is friendlier.
+4. **Ceilings** turn the graph into a prioritised list of optimisations.
+5. The model gives an **upper bound and a bottleneck**, not an exact prediction, and that's exactly why it's useful.
 
 ---
 
@@ -194,9 +275,19 @@ python measure.py    # measures your machine (~30 s) and writes figures/my-machi
 | STREAM | The standard benchmark for measuring sustainable memory bandwidth |
 | FMA | Fused multiply-add: `a*b + c` as one instruction (counted as 2 FLOPs) |
 
-## 12. हिंदी में सार (short summary in Hindi)
+## 12. हिंदी में सार (summary in Hindi)
 
-कोई भी प्रोग्राम दो सीमाओं में से छोटी सीमा से तेज़ नहीं चल सकता: चिप की **गणना क्षमता** (peak FLOP/s) और **मेमोरी बैंडविड्थ × परिचालन तीव्रता** (operational intensity, यानी प्रति बाइट कितनी गणनाएँ)। log-log ग्राफ़ पर यह एक "छत" (roof) जैसा दिखता है। जो प्रोग्राम ridge point के बाईं ओर हैं वे मेमोरी से सीमित (memory-bound) हैं, उन्हें तेज़ करने के लिए डेटा की आवाजाही घटानी होगी (जैसे tiling, fusion)। दाईं ओर वाले गणना से सीमित (compute-bound) हैं, उनके लिए SIMD, FMA या tensor cores मदद करते हैं। आज के GPU और AI चिप्स को समझने के लिए यह सबसे बुनियादी मॉडल है।
+**मूल विचार:** कोई भी प्रोग्राम दो सीमाओं में से छोटी सीमा से तेज़ नहीं चल सकता: (1) चिप की **गणना क्षमता** (peak FLOP/s) और (2) **मेमोरी बैंडविड्थ × परिचालन तीव्रता** (operational intensity, यानी मेमोरी से लाए गए प्रति बाइट पर कितनी गणनाएँ)। log-log ग्राफ़ पर यह एक "छत" (roof) जैसा दिखता है: पहले एक तिरछी रेखा (मेमोरी की सीमा) और फिर एक सपाट रेखा (गणना की सीमा)।
+
+**यह पेपर क्यों लिखा गया:** 2005 के आसपास घड़ी की गति (clock speed) बढ़ना रुक गई, इसलिए कंपनियों ने एक चिप पर कई कोर लगाने शुरू किए, और हर कंपनी ने अलग तरीका अपनाया (Intel, AMD, Sun Niagara, IBM Cell)। प्रोग्रामरों के पास यह समझने का आसान तरीका नहीं था कि उनका कोड किसी मशीन पर धीमा क्यों है। रूफ़लाइन मॉडल इसका सरल, चित्र-आधारित उत्तर देता है।
+
+**रिज पॉइंट (ridge point):** जहाँ तिरछी रेखा सपाट रेखा से मिलती है। इसके बाईं ओर के प्रोग्राम मेमोरी से सीमित (memory-bound) हैं, इन्हें तेज़ करने के लिए डेटा की आवाजाही घटानी होगी (tiling, fusion, कम बिट वाले नंबर)। दाईं ओर के प्रोग्राम गणना से सीमित (compute-bound) हैं, इनके लिए SIMD, FMA या tensor cores मदद करते हैं। जिस मशीन का रिज पॉइंट जितना दाईं ओर हो, उसका पूरा उपयोग करना उतना ही कठिन होता है।
+
+**सीलिंग (ceilings):** छत के नीचे की रेखाएँ, जो बताती हैं कि कोई ख़ास optimisation (जैसे सभी कोर का उपयोग, SIMD, prefetching) न करने पर आप कहाँ अटके रहेंगे। इससे ग्राफ़ एक "क्या पहले सुधारें" की सूची बन जाता है।
+
+**परीक्षण:** लेखकों ने चार अलग-अलग मल्टीकोर मशीनों पर चार वैज्ञानिक प्रोग्राम (SpMV, LBMHD, Stencil, 3-D FFT) चलाकर दिखाया कि मॉडल वास्तविक प्रदर्शन को अच्छी तरह समझाता है।
+
+**आज का महत्व:** आज के GPU और AI चिप्स में tensor cores के कारण गणना क्षमता बहुत बढ़ गई है, पर मेमोरी बैंडविड्थ उतनी नहीं बढ़ी। इसलिए ज़्यादातर AI काम memory-bound हैं, और FlashAttention, quantisation (FP8, INT4) और batching जैसी तकनीकें असल में operational intensity बढ़ाने के तरीके हैं। सेमीकंडक्टर डिज़ाइन और भारत के सेमीकंडक्टर मिशन जैसे विषयों को समझने के लिए भी यह मूल अवधारणा है।
 
 ---
 
